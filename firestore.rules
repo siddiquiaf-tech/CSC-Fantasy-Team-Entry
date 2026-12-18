@@ -1,0 +1,62 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+    
+    // In a real production app, this would use custom claims.
+    // For this app, we'll identify the admin by a specific email.
+    function isAdmin() {
+      return request.auth != null && request.auth.token.email == 'admin@cricket.com';
+    }
+
+    // Rules for the denormalized submissions collection
+    match /submissions/{teamId} {
+      // Admins can read the entire list of submissions. Participants cannot.
+      allow read: if isAdmin();
+
+      // Participants can create their own submission. Admins can create any submission.
+      allow create: if (isSignedIn() && request.resource.data.userId == request.auth.uid) || isAdmin();
+      
+      // Participants can update their own submission. Admins can update any submission.
+      // We check the existing document's userId to confirm ownership.
+      allow update: if (isAdmin() || (resource.data.userId == request.auth.uid));
+
+      // Only admins can delete from the central list.
+      allow delete: if isAdmin();
+    }
+
+    match /users/{userId} {
+      // Admins can read any user profile to list submissions. Owners can read/write their own.
+      allow read: if isOwner(userId) || isAdmin();
+      allow write: if isOwner(userId);
+
+      // Any authenticated user can create their own profile.
+      allow create: if isSignedIn() && request.resource.data.id == request.auth.uid;
+
+      match /teams/{teamId} {
+        // This rule ensures owners can manage their own teams, and admins can perform write
+        // operations like delete, as they use a specific document path.
+        allow read, write: if isOwner(userId) || isAdmin();
+      }
+    }
+
+    // Tournaments and their player lists are readable by any signed-in user.
+    // Write access is restricted to admins.
+    match /tournaments/{tournamentId} {
+      allow read: if isSignedIn();
+      allow write, create, update, delete: if isAdmin();
+
+      match /players/{playerId} {
+        allow read: if isSignedIn();
+        allow write, create, update, delete: if isAdmin();
+      }
+    }
+  }
+}

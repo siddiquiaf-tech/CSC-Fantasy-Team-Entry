@@ -1,0 +1,184 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "type": "object",
+      "description": "Represents a user of the Cricket Sirf Cricket Team Entry application.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the User entity (matches auth uid)."
+        },
+        "mobileNumber": {
+          "type": "string",
+          "description": "Mobile number of the user."
+        },
+        "city": {
+          "type": "string",
+          "description": "City of the user."
+        },
+        "country": {
+          "type": "string",
+          "description": "Country of the user."
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "type": "object",
+      "description": "Represents a cricket tournament.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Tournament entity."
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the tournament."
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of the tournament."
+        },
+        "startDate": {
+          "type": "string",
+          "description": "Start date of the tournament.",
+          "format": "date-time"
+        },
+        "submissionDeadline": {
+          "type": "string",
+          "description": "The deadline for team submissions.",
+          "format": "date-time"
+        },
+        "rules": {
+          "type": "object",
+          "description": "Team selection rules for the tournament.",
+          "properties": {
+            "totalPlayers": { "type": "number" },
+            "keepers": { "type": "number" },
+            "batters": { "type": "number" },
+            "allRounders": { "type": "number" },
+            "bowlers": { "type": "number" },
+            "maxPlayersFromCountry": { "type": "number" },
+            "minPlayersFromCountry": { "type": "number" }
+          }
+        },
+        "players": {
+          "type": "array",
+          "description": "Array of Player objects in the tournament.",
+          "items": {
+            "$ref": "#/entities/Player"
+          }
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "startDate",
+        "submissionDeadline",
+        "rules"
+      ]
+    },
+    "Player": {
+      "title": "Player",
+      "type": "object",
+      "description": "Represents a cricket player.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Player entity."
+        },
+        "name": {
+          "type": "string",
+          "description": "Name of the player."
+        },
+        "type": {
+          "type": "string",
+          "description": "Category of the player (e.g., Batter, Bowler, All-Rounder, Wicket-Keeper)."
+        },
+        "country": {
+          "type": "string",
+          "description": "Country the player represents."
+        },
+        "countryCode": {
+          "type": "string",
+          "description": "Country code (e.g., IND, AUS)."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "type",
+        "country"
+      ]
+    },
+    "Team": {
+      "title": "Team",
+      "type": "object",
+      "description": "Represents a user's team composition for a tournament.",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the Team entity."
+        },
+        "userId": {
+          "type": "string",
+          "description": "Reference to User. (Relationship: User 1:N Team)"
+        },
+        "tournamentId": {
+          "type": "string",
+          "description": "Reference to Tournament. (Relationship: Tournament 1:N Team)"
+        },
+        "participantName": { "type": "string" },
+        "mobile": { "type": "string" },
+        "city": { "type": "string" },
+        "teamName": { "type": "string" },
+        "winningTeam": { "type": "string" },
+        "selectedPlayers": {
+          "type": "array",
+          "description": "Array of selected Player objects.",
+          "items": {
+            "$ref": "#/entities/Player"
+          }
+        },
+        "submissionDate": {
+            "type": "string",
+            "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "tournamentId",
+        "teamName"
+      ]
+    }
+  },
+  "auth": {
+    "providers": [
+      "password",
+      "anonymous"
+    ]
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Stores user profiles. Path-based ownership ensures only the user can read/write their own profile."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Stores tournament details, including the player list. Accessible to all users for read. Write access restricted to admins."
+    },
+    "/users/{userId}/teams/{teamId}": {
+      "schema": { "$ref": "#/entities/Team" },
+      "description": "Stores team compositions created by a user. Path-based ownership ensures only the user can manage their teams."
+    },
+    "/submissions/{teamId}": {
+      "schema": { "$ref": "#/entities/Team" },
+      "description": "Denormalized collection of all team submissions for efficient querying by admins."
+    }
+  }
+}
