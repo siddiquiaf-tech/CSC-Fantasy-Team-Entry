@@ -44,23 +44,24 @@ export function useDoc<T = any>(
   type StateDataType = WithId<T> | null;
 
   const [data, setData] = useState<StateDataType>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(!!memoizedDocRef);
   const [error, setError] = useState<FirestoreError | Error | null>(null);
+  const [resolvedRef, setResolvedRef] = useState<DocumentReference<DocumentData> | null | undefined>(null);
+  const [hasResolved, setHasResolved] = useState<boolean>(false);
 
   useEffect(() => {
     if (!memoizedDocRef) {
       setData(null);
-      setIsLoading(false);
       setError(null);
+      setResolvedRef(null);
+      setHasResolved(false);
       return;
     }
 
-    setIsLoading(true);
     setError(null);
-    // Optional: setData(null); // Clear previous data instantly
+    const currentRef = memoizedDocRef;
 
     const unsubscribe = onSnapshot(
-      memoizedDocRef,
+      currentRef,
       (snapshot: DocumentSnapshot<DocumentData>) => {
         if (snapshot.exists()) {
           setData({ ...(snapshot.data() as T), id: snapshot.id });
@@ -69,26 +70,37 @@ export function useDoc<T = any>(
           setData(null);
         }
         setError(null); // Clear any previous error on successful snapshot (even if doc doesn't exist)
-        setIsLoading(false);
+        setResolvedRef(currentRef);
+        setHasResolved(true);
       },
-      (error: FirestoreError) => {
-        console.error('Firestore useDoc onSnapshot error:', error);
-        const contextualError = new FirestorePermissionError({
-          operation: 'get',
-          path: memoizedDocRef.path,
-        })
+      (err: FirestoreError) => {
+        console.error('Firestore useDoc onSnapshot error:', err);
+        setData(null);
+        setResolvedRef(currentRef);
+        setHasResolved(true);
 
-        setError(contextualError)
-        setData(null)
-        setIsLoading(false)
-
-        // trigger global error propagation
-        errorEmitter.emit('permission-error', contextualError);
+        if (err.code === 'permission-denied') {
+          const contextualError = new FirestorePermissionError({
+            operation: 'get',
+            path: currentRef.path,
+          });
+          setError(contextualError);
+          errorEmitter.emit('permission-error', contextualError);
+        } else {
+          setError(err);
+        }
       }
     );
 
     return () => unsubscribe();
   }, [memoizedDocRef]); // Re-run if the memoizedDocRef changes.
 
-  return { data, isLoading, error };
+  const isCurrentRefResolved = hasResolved && resolvedRef === memoizedDocRef;
+  const isLoading = Boolean(memoizedDocRef && !isCurrentRefResolved);
+
+  return {
+    data: isCurrentRefResolved ? data : null,
+    isLoading,
+    error: isCurrentRefResolved ? error : null,
+  };
 }

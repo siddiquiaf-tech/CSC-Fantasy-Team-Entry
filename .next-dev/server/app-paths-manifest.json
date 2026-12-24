@@ -1,10 +1,1 @@
-{
-  "/login/page": "app/login/page.js",
-  "/page": "app/page.js",
-  "/tournaments/page": "app/tournaments/page.js",
-  "/tournaments/select-team/page": "app/tournaments/select-team/page.js",
-  "/my-submissions/page": "app/my-submissions/page.js",
-  "/admin/page": "app/admin/page.js",
-  "/participants/page": "app/participants/page.js",
-  "/admin/tournaments/page": "app/admin/tournaments/page.js"
-}
+{}

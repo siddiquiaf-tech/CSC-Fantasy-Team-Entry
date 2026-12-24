@@ -42,11 +42,12 @@ function SelectTeamContent() {
   const { toast } = useToast();
   const { firestore, user, isUserLoading } = useFirebase();
 
-  const [tournamentId, setTournamentId] = useState<string>('');
-  const [idResolved, setIdResolved] = useState(false);
+  const userUid = user?.uid;
+  const paramId = searchParams.get('id') || '';
+  const [tournamentId, setTournamentId] = useState<string>(paramId);
+  const [idResolved, setIdResolved] = useState(Boolean(paramId));
 
   useEffect(() => {
-    const paramId = searchParams.get('id');
     if (paramId) {
       setTournamentId(paramId);
       localStorage.setItem('selectedTournamentId', paramId);
@@ -55,14 +56,18 @@ function SelectTeamContent() {
       setTournamentId(storedId);
     }
     setIdResolved(true);
-  }, [searchParams]);
+  }, [paramId]);
 
   const tournamentRef = useMemoFirebase(() => {
-    if (!firestore || !tournamentId || isUserLoading || !user) return null;
+    if (!firestore || !tournamentId || isUserLoading || !userUid) return null;
     return doc(firestore, 'tournaments', tournamentId);
-  }, [firestore, tournamentId, isUserLoading, user]);
+  }, [firestore, tournamentId, isUserLoading, userUid]);
 
-  const { data: tournament, isLoading: isTournamentLoading } = useDoc<Tournament>(tournamentRef);
+  const {
+    data: tournament,
+    isLoading: isTournamentLoading,
+    error: tournamentError,
+  } = useDoc<Tournament>(tournamentRef);
 
   const [submission, setSubmission] = useState<ParticipantSubmission | undefined>(undefined);
   const [selectedPlayers, setSelectedPlayers] = useState<Player[]>([]);
@@ -79,21 +84,55 @@ function SelectTeamContent() {
   const [detailsConfirmed, setDetailsConfirmed] = useState(false);
 
   useEffect(() => {
+    setSubmissionLoaded(false);
+  }, [tournamentId]);
+
+  useEffect(() => {
     if (idResolved && !tournamentId) {
       router.push('/tournaments');
     }
   }, [idResolved, tournamentId, router]);
 
   useEffect(() => {
-    if (tournamentRef && !isUserLoading && !isTournamentLoading && !tournament) {
+    if (
+      !idResolved ||
+      !tournamentId ||
+      isUserLoading ||
+      !userUid ||
+      !tournamentRef ||
+      isTournamentLoading ||
+      tournament
+    ) {
+      return;
+    }
+
+    if (tournamentError) {
+      console.error('Error loading requested tournament:', tournamentId, tournamentError);
+      toast({
+        variant: 'destructive',
+        title: 'Error Loading Tournament',
+        description: tournamentError.message || 'Could not load the requested tournament.',
+      });
+    } else {
       toast({
         variant: 'destructive',
         title: 'Tournament not found',
         description: 'Could not load the requested tournament.',
       });
-      router.push('/tournaments');
     }
-  }, [isTournamentLoading, isUserLoading, tournament, router, toast, tournamentRef]);
+    router.push('/tournaments');
+  }, [
+    idResolved,
+    tournamentId,
+    isUserLoading,
+    userUid,
+    tournamentRef,
+    isTournamentLoading,
+    tournament,
+    tournamentError,
+    router,
+    toast,
+  ]);
 
   useEffect(() => {
     const isAdmin = user?.email === ADMIN_EMAIL;
