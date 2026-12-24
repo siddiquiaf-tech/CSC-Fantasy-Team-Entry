@@ -6,9 +6,11 @@ import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { Menu, LogIn } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { useFirebase } from '@/firebase';
+
+const ADMIN_EMAIL = 'admin@cricket.com';
 
 const allNavLinks = [
   { href: '/tournaments', label: 'Tournaments', roles: ['participant', 'admin'] },
@@ -20,25 +22,20 @@ const allNavLinks = [
 export default function AuthNav() {
   const pathname = usePathname();
   const router = useRouter();
-  const { auth } = useFirebase();
-  const [userRole, setUserRole] = useState<string | null>(null);
+  const { auth, user, isUserLoading } = useFirebase();
+  const [sheetOpen, setSheetOpen] = useState(false);
 
-  useEffect(() => {
-    const handleStorage = () => {
-      const role = localStorage.getItem('userRole');
-      setUserRole(role);
-    };
+  const userRole =
+    isUserLoading || !user
+      ? null
+      : user.email === ADMIN_EMAIL
+        ? 'admin'
+        : 'participant';
 
-    handleStorage(); 
-
-    window.addEventListener('storage', handleStorage);
-    window.addEventListener('local-storage', handleStorage);
-    
-    return () => {
-      window.removeEventListener('storage', handleStorage);
-      window.removeEventListener('local-storage', handleStorage);
-    };
-  }, []);
+  const normalizedPath =
+    pathname && pathname.length > 1 && pathname.endsWith('/')
+      ? pathname.slice(0, -1)
+      : pathname || '/';
 
   const handleLogout = async () => {
     try {
@@ -52,34 +49,41 @@ export default function AuthNav() {
       localStorage.removeItem('currentSubmissionId');
       localStorage.removeItem('selectedTournamentId');
       localStorage.removeItem('impersonatingUserId');
-      setUserRole(null);
+      setSheetOpen(false);
       window.dispatchEvent(new Event('local-storage'));
       router.push('/');
     }
   };
-  
+
   const getFilteredNavLinks = () => {
-      if (!userRole) return [];
-      return allNavLinks.filter(link => link.roles.includes(userRole));
+    if (!userRole) return [];
+    return allNavLinks.filter((link) => link.roles.includes(userRole));
   };
 
   const filteredNavLinks = getFilteredNavLinks();
-  const showNav = userRole && pathname !== '/';
+  const showNav = !!userRole && normalizedPath !== '/';
 
-  const NavItems = () => (
+  const NavItems = ({ onNavigate }: { onNavigate?: () => void }) => (
     <>
       {filteredNavLinks.map((link) => {
-        let isActive = pathname === link.href;
-        if (link.href === '/admin' && pathname.startsWith('/admin/submissions')) isActive = true;
-        if (link.href === '/admin/tournaments' && pathname.startsWith('/admin/tournaments')) isActive = true;
-        if (link.href === '/admin' && pathname.startsWith('/admin/tournaments')) isActive = false;
-        
+        let isActive = normalizedPath === link.href;
+        if (link.href === '/admin' && normalizedPath.startsWith('/admin/submissions')) isActive = true;
+        if (link.href === '/admin/tournaments' && normalizedPath.startsWith('/admin/tournaments')) isActive = true;
+        if (link.href === '/admin' && normalizedPath.startsWith('/admin/tournaments')) isActive = false;
+
         return (
-          <Button key={link.href} variant="ghost" asChild className={cn(
-              "justify-start text-base",
+          <Button
+            key={link.href}
+            variant="ghost"
+            asChild
+            className={cn(
+              'justify-start text-base',
               isActive ? 'bg-accent text-accent-foreground' : ''
-          )}>
-            <Link href={link.href}>{link.label}</Link>
+            )}
+          >
+            <Link href={link.href} onClick={onNavigate}>
+              {link.label}
+            </Link>
           </Button>
         );
       })}
@@ -97,7 +101,7 @@ export default function AuthNav() {
 
           {/* Mobile Nav */}
           <div className="md:hidden">
-            <Sheet>
+            <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
               <SheetTrigger asChild>
                 <Button variant="outline" size="icon">
                   <Menu className="h-6 w-6" />
@@ -106,7 +110,7 @@ export default function AuthNav() {
               </SheetTrigger>
               <SheetContent side="right">
                 <div className="flex flex-col gap-4 py-8">
-                  <NavItems />
+                  <NavItems onNavigate={() => setSheetOpen(false)} />
                 </div>
               </SheetContent>
             </Sheet>
@@ -120,9 +124,11 @@ export default function AuthNav() {
           Logout
         </Button>
       ) : (
-         pathname !== '/login' && (
+        normalizedPath !== '/login' && (
           <Button asChild>
-            <Link href="/login"><LogIn className="mr-2"/> Login</Link>
+            <Link href="/login">
+              <LogIn className="mr-2" /> Login
+            </Link>
           </Button>
         )
       )}

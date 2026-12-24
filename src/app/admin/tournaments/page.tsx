@@ -90,10 +90,12 @@ export default function AdminTournamentsPage() {
 
   useEffect(() => {
     if (isUserLoading) return;
-    const role = localStorage.getItem('userRole');
-    if (role !== 'admin' || !user || user.email !== 'admin@cricket.com') {
+    if (!user || user.email !== 'admin@cricket.com') {
       router.push('/login');
+      return;
     }
+    localStorage.setItem('userRole', 'admin');
+    window.dispatchEvent(new Event('local-storage'));
   }, [router, user, isUserLoading]);
 
 

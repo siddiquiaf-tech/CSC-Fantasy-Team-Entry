@@ -69,7 +69,7 @@ export default function TournamentsPage() {
     localStorage.setItem(SELECTED_TOURNAMENT_LS_KEY, tournamentId);
     // Clear any previous submission ID so a new one can be started or loaded for this tournament
     localStorage.removeItem('currentSubmissionId');
-    router.push(`/tournaments/${tournamentId}/select-team`);
+    router.push(`/tournaments/select-team?id=${encodeURIComponent(tournamentId)}`);
   }
 
   const isLoading = isAuthLoading || isTournamentsLoading;

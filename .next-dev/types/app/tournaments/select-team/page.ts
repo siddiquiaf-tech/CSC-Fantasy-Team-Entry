@@ -1,8 +1,8 @@
-// File: /app/applet/src/app/tournaments/[id]/select-team/page.tsx
-import * as entry from '../../../../../../src/app/tournaments/[id]/select-team/page.js'
+// File: /app/applet/src/app/tournaments/select-team/page.tsx
+import * as entry from '../../../../../src/app/tournaments/select-team/page.js'
 import type { ResolvingMetadata, ResolvingViewport } from 'next/dist/lib/metadata/types/metadata-interface.js'
 
-type TEntry = typeof import('../../../../../../src/app/tournaments/[id]/select-team/page.js')
+type TEntry = typeof import('../../../../../src/app/tournaments/select-team/page.js')
 
 type SegmentParams<T extends Object = any> = T extends Record<string, any>
   ? { [K in keyof T]: T[K] extends string ? string | string[] | undefined : never }

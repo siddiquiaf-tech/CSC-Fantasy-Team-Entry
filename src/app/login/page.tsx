@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, FormEvent } from 'react';
+import { useState, useEffect, useRef, FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -25,24 +25,19 @@ export default function LoginPage() {
   const [role, setRole] = useState<'participant' | 'admin'>('participant');
   const [password, setPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const hasRedirectedRef = useRef(false);
 
   useEffect(() => {
-    if (isUserLoading || !user || !firestore) {
+    if (isUserLoading || !user || !firestore || hasRedirectedRef.current) {
       return;
     }
 
     const handleRedirect = async () => {
       try {
-        const userRole = localStorage.getItem('userRole');
-        if (!userRole) return;
-
-        if (userRole === 'admin') {
-          if (user.email !== ADMIN_EMAIL) {
-            // Stale admin role in localStorage while signed in as non-admin (e.g. anonymous)
-            localStorage.removeItem('userRole');
-            window.dispatchEvent(new Event('local-storage'));
-            return;
-          }
+        if (user.email === ADMIN_EMAIL) {
+          hasRedirectedRef.current = true;
+          localStorage.setItem('userRole', 'admin');
+          window.dispatchEvent(new Event('local-storage'));
           toast({
             title: 'Login Successful',
             description: 'Welcome, Admin!',
@@ -51,7 +46,16 @@ export default function LoginPage() {
           return;
         }
 
+        const userRole = localStorage.getItem('userRole');
+        if (userRole === 'admin') {
+          // Stale admin role in localStorage while signed in as non-admin (e.g. anonymous)
+          localStorage.removeItem('userRole');
+          window.dispatchEvent(new Event('local-storage'));
+          return;
+        }
+
         if (userRole === 'participant') {
+          hasRedirectedRef.current = true;
           // Ensure profile exists
           const userProfile = await getUserProfile(firestore, user.uid);
           if (!userProfile) {
@@ -62,33 +66,33 @@ export default function LoginPage() {
               country: '',
             });
           }
-          
+
           // Fetch tournaments to find the latest one
           const tournamentsQuery = getTournamentsRef(firestore);
-          if(tournamentsQuery) {
-              const tournamentsSnapshot = await getDocs(tournamentsQuery);
-              const tournaments = tournamentsSnapshot.docs.map(doc => doc.data() as Tournament);
-              
-              if (tournaments.length > 0) {
-                   // Assuming the last tournament is the latest one
-                  const latestTournament = tournaments[tournaments.length - 1];
-                  toast({
-                      title: 'Welcome!',
-                      description: `Get ready to build your team for ${latestTournament.name}.`,
-                  });
-                  // Clear previous submission ID to start fresh for this tournament
-                  localStorage.removeItem('currentSubmissionId');
-                  router.push(`/tournaments/${latestTournament.id}/select-team`);
-              } else {
-                   toast({
-                      title: 'Welcome!',
-                      description: "No tournaments are available right now. Please check back later.",
-                  });
-                  router.push('/tournaments');
-              }
+          if (tournamentsQuery) {
+            const tournamentsSnapshot = await getDocs(tournamentsQuery);
+            const tournaments = tournamentsSnapshot.docs.map(doc => doc.data() as Tournament);
+
+            if (tournaments.length > 0) {
+              const latestTournament = tournaments[tournaments.length - 1];
+              toast({
+                title: 'Welcome!',
+                description: `Get ready to build your team for ${latestTournament.name}.`,
+              });
+              localStorage.removeItem('currentSubmissionId');
+              localStorage.setItem('selectedTournamentId', latestTournament.id);
+              router.push(`/tournaments/select-team?id=${encodeURIComponent(latestTournament.id)}`);
+            } else {
+              toast({
+                title: 'Welcome!',
+                description: 'No tournaments are available right now. Please check back later.',
+              });
+              router.push('/tournaments');
+            }
           }
         }
       } catch (error: any) {
+        hasRedirectedRef.current = false;
         console.error('Error during login redirect:', error);
         toast({
           variant: 'destructive',
@@ -99,7 +103,6 @@ export default function LoginPage() {
     };
 
     handleRedirect();
-
   }, [user, isUserLoading, router, toast, firestore]);
 
   const handleLogin = async (e?: FormEvent) => {
@@ -110,12 +113,12 @@ export default function LoginPage() {
     try {
       if (role === 'admin') {
         if (password.length < 6) {
-            toast({
-                variant: 'destructive',
-                title: 'Password Too Short',
-                description: 'The admin password must be at least 6 characters long.',
-            });
-            return;
+          toast({
+            variant: 'destructive',
+            title: 'Password Too Short',
+            description: 'The admin password must be at least 6 characters long.',
+          });
+          return;
         }
 
         if (user && user.email !== ADMIN_EMAIL) {
@@ -124,61 +127,68 @@ export default function LoginPage() {
 
         let authenticated = false;
         try {
-            await signInWithEmailAndPassword(auth, ADMIN_EMAIL, password);
-            authenticated = true;
+          await signInWithEmailAndPassword(auth, ADMIN_EMAIL, password);
+          authenticated = true;
         } catch (error: any) {
-            console.error('Admin sign-in error:', error);
-            if (error.code === 'auth/user-not-found' || error.code === 'auth/invalid-credential') {
-                 try {
-                    await createUserWithEmailAndPassword(auth, ADMIN_EMAIL, password);
-                    authenticated = true;
-                 } catch (createError: any) {
-                     console.error('Admin creation error:', createError);
-                     if (createError.code === 'auth/email-already-in-use') {
-                       toast({
-                         variant: 'destructive',
-                         title: 'Incorrect Admin Password',
-                         description: `The admin account (${ADMIN_EMAIL}) already exists, and the password entered is incorrect. Reset it in Firebase Console Authentication if forgotten.`,
-                       });
-                     } else if (createError.code === 'auth/operation-not-allowed') {
-                       toast({
-                         variant: 'destructive',
-                         title: 'Email/Password Sign-In Disabled',
-                         description: 'Enable Email/Password authentication in Firebase Console to log in as Admin.',
-                       });
-                     } else {
-                       toast({
-                         variant: 'destructive',
-                         title: 'Admin Login Failed',
-                         description: createError.message,
-                       });
-                     }
-                 }
-            } else {
+          console.error('Admin sign-in error:', error);
+          if (error.code === 'auth/user-not-found' || error.code === 'auth/invalid-credential') {
+            try {
+              await createUserWithEmailAndPassword(auth, ADMIN_EMAIL, password);
+              authenticated = true;
+            } catch (createError: any) {
+              console.error('Admin creation error:', createError);
+              if (createError.code === 'auth/email-already-in-use') {
                 toast({
-                    variant: 'destructive',
-                    title: 'Admin Login Failed',
-                    description: error.message,
+                  variant: 'destructive',
+                  title: 'Incorrect Admin Password',
+                  description: `The admin account (${ADMIN_EMAIL}) already exists, and the password entered is incorrect. Reset it in Firebase Console Authentication if forgotten.`,
                 });
+              } else if (createError.code === 'auth/operation-not-allowed') {
+                toast({
+                  variant: 'destructive',
+                  title: 'Email/Password Sign-In Disabled',
+                  description: 'Enable Email/Password authentication in Firebase Console to log in as Admin.',
+                });
+              } else {
+                toast({
+                  variant: 'destructive',
+                  title: 'Admin Login Failed',
+                  description: createError.message,
+                });
+              }
             }
+          } else {
+            toast({
+              variant: 'destructive',
+              title: 'Admin Login Failed',
+              description: error.message,
+            });
+          }
         }
 
-        if (authenticated) {
+        if (authenticated && !hasRedirectedRef.current) {
+          hasRedirectedRef.current = true;
           localStorage.setItem('userRole', 'admin');
           window.dispatchEvent(new Event('local-storage'));
+          toast({
+            title: 'Login Successful',
+            description: 'Welcome, Admin!',
+          });
+          router.push('/admin');
         }
       } else {
         try {
-            await signInAnonymously(auth);
-            localStorage.setItem('userRole', 'participant');
-            window.dispatchEvent(new Event('local-storage'));
+          localStorage.setItem('userRole', 'participant');
+          await signInAnonymously(auth);
+          window.dispatchEvent(new Event('local-storage'));
         } catch (error: any) {
-             console.error('Anonymous login error:', error);
-             toast({
-                variant: 'destructive',
-                title: 'Anonymous Login Failed',
-                description: error.message,
-            });
+          localStorage.removeItem('userRole');
+          console.error('Anonymous login error:', error);
+          toast({
+            variant: 'destructive',
+            title: 'Anonymous Login Failed',
+            description: error.message,
+          });
         }
       }
     } finally {

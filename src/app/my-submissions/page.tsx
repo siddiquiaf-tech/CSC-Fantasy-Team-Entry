@@ -75,7 +75,8 @@ export default function MySubmissionsPage() {
 
   const handleEditClick = (submission: ParticipantSubmission) => {
     localStorage.setItem('currentSubmissionId', submission.id.toString());
-    router.push(`/tournaments/${submission.tournamentId}/select-team`);
+    localStorage.setItem('selectedTournamentId', submission.tournamentId);
+    router.push(`/tournaments/select-team?id=${encodeURIComponent(submission.tournamentId)}`);
   };
   
   const handleRemoveConfirm = async () => {

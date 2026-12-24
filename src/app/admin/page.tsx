@@ -63,13 +63,15 @@ export default function AdminUsersPage() {
   const { data: tournaments, isLoading: isTournamentsLoading } = useCollection<Tournament>(tournamentsRef);
 
   useEffect(() => {
-    const role = localStorage.getItem('userRole');
-    setUserRole(role);
-    if (!isAuthLoading) {
-      if (role !== 'admin' || !user || user.email !== 'admin@cricket.com') {
-        router.push('/login');
-      }
+    if (isAuthLoading) return;
+    if (!user || user.email !== 'admin@cricket.com') {
+      router.push('/login');
+      return;
     }
+
+    localStorage.setItem('userRole', 'admin');
+    setUserRole('admin');
+    window.dispatchEvent(new Event('local-storage'));
     
     const preSelectedId = localStorage.getItem(ADMIN_SELECTED_TOURNAMENT_ID_LS_KEY);
     if (preSelectedId) {
@@ -135,7 +137,8 @@ export default function AdminUsersPage() {
   const handleEditClick = (submission: ParticipantSubmission) => {
     localStorage.setItem('currentSubmissionId', submission.id.toString());
     localStorage.setItem('impersonatingUserId', submission.userId);
-    router.push(`/tournaments/${submission.tournamentId}/select-team`);
+    localStorage.setItem('selectedTournamentId', submission.tournamentId);
+    router.push(`/tournaments/select-team?id=${encodeURIComponent(submission.tournamentId)}`);
   };
   
   const handleRemoveConfirm = async () => {
