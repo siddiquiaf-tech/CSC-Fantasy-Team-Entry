@@ -81,7 +81,7 @@ export default function LoginPage() {
               });
               localStorage.removeItem('currentSubmissionId');
               localStorage.setItem('selectedTournamentId', latestTournament.id);
-              router.push(`/tournaments/select-team?id=${encodeURIComponent(latestTournament.id)}`);
+              router.push(`/tournaments/select-team/?id=${encodeURIComponent(latestTournament.id)}`);
             } else {
               toast({
                 title: 'Welcome!',

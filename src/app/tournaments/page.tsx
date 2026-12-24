@@ -31,11 +31,13 @@ export default function TournamentsPage() {
   const [userRole, setUserRole] = useState<string | null>(null);
 
   useEffect(() => {
-    const role = localStorage.getItem('userRole');
-    setUserRole(role);
-    if (!isAuthLoading && role !== 'participant' && role !== 'admin') {
+    if (isAuthLoading) return;
+    if (!user) {
       router.push('/login');
+      return;
     }
+    const resolvedRole = user.email === 'admin@cricket.com' ? 'admin' : 'participant';
+    setUserRole(resolvedRole);
   }, [router, user, isAuthLoading]);
 
   useEffect(() => {
@@ -69,7 +71,7 @@ export default function TournamentsPage() {
     localStorage.setItem(SELECTED_TOURNAMENT_LS_KEY, tournamentId);
     // Clear any previous submission ID so a new one can be started or loaded for this tournament
     localStorage.removeItem('currentSubmissionId');
-    router.push(`/tournaments/select-team?id=${encodeURIComponent(tournamentId)}`);
+    router.push(`/tournaments/select-team/?id=${encodeURIComponent(tournamentId)}`);
   }
 
   const isLoading = isAuthLoading || isTournamentsLoading;

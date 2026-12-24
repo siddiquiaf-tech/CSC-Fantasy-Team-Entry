@@ -138,7 +138,7 @@ export default function AdminUsersPage() {
     localStorage.setItem('currentSubmissionId', submission.id.toString());
     localStorage.setItem('impersonatingUserId', submission.userId);
     localStorage.setItem('selectedTournamentId', submission.tournamentId);
-    router.push(`/tournaments/select-team?id=${encodeURIComponent(submission.tournamentId)}`);
+    router.push(`/tournaments/select-team/?id=${encodeURIComponent(submission.tournamentId)}`);
   };
   
   const handleRemoveConfirm = async () => {

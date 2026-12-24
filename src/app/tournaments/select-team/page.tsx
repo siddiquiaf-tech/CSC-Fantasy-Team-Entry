@@ -16,10 +16,10 @@ import { Info, XCircle, Users, CheckCircle, Save, Globe, ArrowRight } from 'luci
 import { CricketIcon } from '@/components/icons/CricketIcon';
 import { Checkbox } from '@/components/ui/checkbox';
 import { updateSubmission, getSubmissionById, addSubmission } from '@/lib/submissions';
-import { useDoc, useFirebase, useMemoFirebase } from '@/firebase';
+import { useFirebase } from '@/firebase';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
-import { doc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
 
 type TeamCounts = Record<PlayerType, number>;
 type CountryCounts = Record<string, number>;
@@ -44,30 +44,28 @@ function SelectTeamContent() {
 
   const userUid = user?.uid;
   const paramId = searchParams.get('id') || '';
-  const [tournamentId, setTournamentId] = useState<string>(paramId);
-  const [idResolved, setIdResolved] = useState(Boolean(paramId));
+  const [tournamentId, setTournamentId] = useState<string>('');
+  const [idResolved, setIdResolved] = useState(false);
 
   useEffect(() => {
-    if (paramId) {
-      setTournamentId(paramId);
-      localStorage.setItem('selectedTournamentId', paramId);
-    } else {
-      const storedId = localStorage.getItem('selectedTournamentId') || '';
-      setTournamentId(storedId);
+    const urlId =
+      typeof window !== 'undefined'
+        ? new URLSearchParams(window.location.search).get('id') || ''
+        : '';
+    const resolvedId = urlId || paramId || localStorage.getItem('selectedTournamentId') || '';
+
+    if (urlId || paramId) {
+      localStorage.setItem('selectedTournamentId', resolvedId);
     }
+
+    setTournamentId(resolvedId);
     setIdResolved(true);
   }, [paramId]);
 
-  const tournamentRef = useMemoFirebase(() => {
-    if (!firestore || !tournamentId || isUserLoading || !userUid) return null;
-    return doc(firestore, 'tournaments', tournamentId);
-  }, [firestore, tournamentId, isUserLoading, userUid]);
-
-  const {
-    data: tournament,
-    isLoading: isTournamentLoading,
-    error: tournamentError,
-  } = useDoc<Tournament>(tournamentRef);
+  const [tournament, setTournament] = useState<Tournament | null>(null);
+  const [isTournamentLoading, setIsTournamentLoading] = useState<boolean>(true);
+  const [tournamentError, setTournamentError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
 
   const [submission, setSubmission] = useState<ParticipantSubmission | undefined>(undefined);
   const [selectedPlayers, setSelectedPlayers] = useState<Player[]>([]);
@@ -88,55 +86,81 @@ function SelectTeamContent() {
   }, [tournamentId]);
 
   useEffect(() => {
-    if (idResolved && !tournamentId) {
-      router.push('/tournaments');
+    if (!idResolved) return;
+    if (!tournamentId) {
+      setIsTournamentLoading(false);
+      setTournamentError('No tournament ID was provided.');
+      return;
     }
-  }, [idResolved, tournamentId, router]);
-
-  useEffect(() => {
-    if (
-      !idResolved ||
-      !tournamentId ||
-      isUserLoading ||
-      !userUid ||
-      !tournamentRef ||
-      isTournamentLoading ||
-      tournament
-    ) {
+    if (isUserLoading) return;
+    if (!userUid || !firestore) {
       return;
     }
 
-    if (tournamentError) {
-      console.error('Error loading requested tournament:', tournamentId, tournamentError);
-      toast({
-        variant: 'destructive',
-        title: 'Error Loading Tournament',
-        description: tournamentError.message || 'Could not load the requested tournament.',
-      });
-    } else {
-      toast({
-        variant: 'destructive',
-        title: 'Tournament not found',
-        description: 'Could not load the requested tournament.',
-      });
+    let cancelled = false;
+
+    async function loadTournament() {
+      setIsTournamentLoading(true);
+      setTournamentError(null);
+      try {
+        const directRef = doc(firestore, 'tournaments', tournamentId);
+        const snap = await getDoc(directRef);
+
+        if (cancelled) return;
+
+        if (snap.exists()) {
+          setTournament({ ...(snap.data() as Tournament), id: snap.id });
+          setTournamentError(null);
+          return;
+        }
+
+        // Fallback: scan tournaments collection in case of mismatched id field
+        const allSnap = await getDocs(collection(firestore, 'tournaments'));
+        if (cancelled) return;
+
+        const match = allSnap.docs.find(
+          (d) => d.id === tournamentId || d.data()?.id === tournamentId
+        );
+
+        if (match) {
+          setTournament({ ...(match.data() as Tournament), id: match.id });
+          localStorage.setItem('selectedTournamentId', match.id);
+          setTournamentError(null);
+          return;
+        }
+
+        console.error(
+          `Tournament "${tournamentId}" not found in Firestore (checked ${allSnap.size} documents).`
+        );
+        setTournament(null);
+        setTournamentError(
+          `Tournament "${tournamentId}" was not found (${allSnap.size} available).`
+        );
+      } catch (err: any) {
+        if (cancelled) return;
+        console.error('Error loading requested tournament:', tournamentId, err);
+        setTournament(null);
+        const code = err?.code ? ` (${err.code})` : '';
+        setTournamentError(
+          `${err?.message || 'Could not load the requested tournament.'}${code}`
+        );
+      } finally {
+        if (!cancelled) {
+          setIsTournamentLoading(false);
+        }
+      }
     }
-    router.push('/tournaments');
-  }, [
-    idResolved,
-    tournamentId,
-    isUserLoading,
-    userUid,
-    tournamentRef,
-    isTournamentLoading,
-    tournament,
-    tournamentError,
-    router,
-    toast,
-  ]);
+
+    loadTournament();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [idResolved, tournamentId, isUserLoading, userUid, firestore, retryCount]);
 
   useEffect(() => {
     const isAdmin = user?.email === ADMIN_EMAIL;
-    const role = isAdmin ? 'admin' : localStorage.getItem('userRole');
+    const role = user ? (isAdmin ? 'admin' : 'participant') : null;
     setUserRole(role);
 
     if (isUserLoading) {
@@ -440,10 +464,34 @@ function SelectTeamContent() {
 
   const isLoading = !idResolved || isTournamentLoading || isUserLoading;
 
-  if (isLoading || !tournament) {
+  if (isLoading) {
     return (
       <div className="flex-1 flex items-center justify-center">
         <h2 className="text-2xl font-bold">Loading...</h2>
+      </div>
+    );
+  }
+
+  if (tournamentError || !tournament) {
+    return (
+      <div className="container mx-auto p-4 flex-1 flex flex-col items-center justify-center text-center gap-4">
+        <Alert variant="destructive" className="max-w-lg text-left">
+          <XCircle className="h-4 w-4" />
+          <AlertTitle>Could not load tournament</AlertTitle>
+          <AlertDescription>
+            {tournamentError || 'Could not load the requested tournament.'}
+          </AlertDescription>
+        </Alert>
+        <div className="flex gap-3">
+          {tournamentId && (
+            <Button variant="outline" onClick={() => setRetryCount((c) => c + 1)}>
+              Retry
+            </Button>
+          )}
+          <Button asChild>
+            <Link href="/tournaments">Back to Tournaments</Link>
+          </Button>
+        </div>
       </div>
     );
   }
