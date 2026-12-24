@@ -6,11 +6,12 @@ import { Sheet, SheetContent, SheetTrigger } from '@/components/ui/sheet';
 import { Button } from '@/components/ui/button';
 import { Menu, LogIn } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { signOut } from 'firebase/auth';
 import { useFirebase } from '@/firebase';
 
 const ADMIN_EMAIL = 'admin@cricket.com';
+const PARTICIPANT_LOGGED_OUT_KEY = 'participantLoggedOut';
 
 const allNavLinks = [
   { href: '/tournaments', label: 'Tournaments', roles: ['participant', 'admin'] },
@@ -24,13 +25,29 @@ export default function AuthNav() {
   const router = useRouter();
   const { auth, user, isUserLoading } = useFirebase();
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [participantLoggedOut, setParticipantLoggedOut] = useState(false);
+
+  useEffect(() => {
+    const syncLogoutFlag = () => {
+      setParticipantLoggedOut(localStorage.getItem(PARTICIPANT_LOGGED_OUT_KEY) === 'true');
+    };
+    syncLogoutFlag();
+    window.addEventListener('storage', syncLogoutFlag);
+    window.addEventListener('local-storage', syncLogoutFlag);
+    return () => {
+      window.removeEventListener('storage', syncLogoutFlag);
+      window.removeEventListener('local-storage', syncLogoutFlag);
+    };
+  }, []);
 
   const userRole =
     isUserLoading || !user
       ? null
-      : user.email === ADMIN_EMAIL
+      : user.email?.toLowerCase() === ADMIN_EMAIL
         ? 'admin'
-        : 'participant';
+        : user.isAnonymous && participantLoggedOut
+          ? null
+          : 'participant';
 
   const normalizedPath =
     pathname && pathname.length > 1 && pathname.endsWith('/')
@@ -38,13 +55,19 @@ export default function AuthNav() {
       : pathname || '/';
 
   const handleLogout = async () => {
+    const isAnonymousParticipant = Boolean(user?.isAnonymous);
     try {
-      if (auth) {
+      if (!isAnonymousParticipant && auth) {
         await signOut(auth);
       }
     } catch (error) {
       console.error('Error signing out:', error);
     } finally {
+      if (isAnonymousParticipant) {
+        localStorage.setItem(PARTICIPANT_LOGGED_OUT_KEY, 'true');
+      } else {
+        localStorage.removeItem(PARTICIPANT_LOGGED_OUT_KEY);
+      }
       localStorage.removeItem('userRole');
       localStorage.removeItem('currentSubmissionId');
       localStorage.removeItem('selectedTournamentId');

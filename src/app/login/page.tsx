@@ -10,12 +10,17 @@ import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { useToast } from '@/hooks/use-toast';
 import { LogIn } from 'lucide-react';
 import { useFirebase } from '@/firebase';
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, signInAnonymously, signOut } from 'firebase/auth';
-import { createUserProfile, getUserProfile, getTournamentsRef } from '@/lib/data';
-import { getDocs } from 'firebase/firestore';
-import type { Tournament } from '@/lib/types';
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signInAnonymously,
+  signOut,
+} from 'firebase/auth';
+import { createUserProfile, getUserProfile } from '@/lib/data';
+import { getUserSubmissions } from '@/lib/submissions';
 
 const ADMIN_EMAIL = 'admin@cricket.com';
+const PARTICIPANT_LOGGED_OUT_KEY = 'participantLoggedOut';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -27,6 +32,36 @@ export default function LoginPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const hasRedirectedRef = useRef(false);
 
+  const navigateParticipant = async (uid: string) => {
+    if (!firestore) return;
+    const userProfile = await getUserProfile(firestore, uid);
+    if (!userProfile) {
+      await createUserProfile(firestore, {
+        id: uid,
+        mobileNumber: '',
+        city: '',
+        country: '',
+      });
+    }
+
+    const existingSubmissions = await getUserSubmissions(firestore, uid);
+    localStorage.removeItem('currentSubmissionId');
+
+    if (existingSubmissions.length > 0) {
+      toast({
+        title: 'Welcome back!',
+        description: `You have ${existingSubmissions.length} saved team submission(s).`,
+      });
+      router.push('/my-submissions');
+    } else {
+      toast({
+        title: 'Welcome!',
+        description: 'Choose a tournament to build and save your team.',
+      });
+      router.push('/tournaments');
+    }
+  };
+
   useEffect(() => {
     if (isUserLoading || !user || !firestore || hasRedirectedRef.current) {
       return;
@@ -34,8 +69,9 @@ export default function LoginPage() {
 
     const handleRedirect = async () => {
       try {
-        if (user.email === ADMIN_EMAIL) {
+        if (user.email?.toLowerCase() === ADMIN_EMAIL) {
           hasRedirectedRef.current = true;
+          localStorage.removeItem(PARTICIPANT_LOGGED_OUT_KEY);
           localStorage.setItem('userRole', 'admin');
           window.dispatchEvent(new Event('local-storage'));
           toast({
@@ -46,9 +82,13 @@ export default function LoginPage() {
           return;
         }
 
+        const isLoggedOut = localStorage.getItem(PARTICIPANT_LOGGED_OUT_KEY) === 'true';
+        if (user.isAnonymous && isLoggedOut) {
+          return;
+        }
+
         const userRole = localStorage.getItem('userRole');
         if (userRole === 'admin') {
-          // Stale admin role in localStorage while signed in as non-admin (e.g. anonymous)
           localStorage.removeItem('userRole');
           window.dispatchEvent(new Event('local-storage'));
           return;
@@ -56,40 +96,7 @@ export default function LoginPage() {
 
         if (userRole === 'participant') {
           hasRedirectedRef.current = true;
-          // Ensure profile exists
-          const userProfile = await getUserProfile(firestore, user.uid);
-          if (!userProfile) {
-            await createUserProfile(firestore, {
-              id: user.uid,
-              mobileNumber: '',
-              city: '',
-              country: '',
-            });
-          }
-
-          // Fetch tournaments to find the latest one
-          const tournamentsQuery = getTournamentsRef(firestore);
-          if (tournamentsQuery) {
-            const tournamentsSnapshot = await getDocs(tournamentsQuery);
-            const tournaments = tournamentsSnapshot.docs.map(doc => doc.data() as Tournament);
-
-            if (tournaments.length > 0) {
-              const latestTournament = tournaments[tournaments.length - 1];
-              toast({
-                title: 'Welcome!',
-                description: `Get ready to build your team for ${latestTournament.name}.`,
-              });
-              localStorage.removeItem('currentSubmissionId');
-              localStorage.setItem('selectedTournamentId', latestTournament.id);
-              router.push(`/tournaments/select-team/?id=${encodeURIComponent(latestTournament.id)}`);
-            } else {
-              toast({
-                title: 'Welcome!',
-                description: 'No tournaments are available right now. Please check back later.',
-              });
-              router.push('/tournaments');
-            }
-          }
+          await navigateParticipant(user.uid);
         }
       } catch (error: any) {
         hasRedirectedRef.current = false;
@@ -97,7 +104,7 @@ export default function LoginPage() {
         toast({
           variant: 'destructive',
           title: 'Navigation Error',
-          description: error?.message || 'An error occurred while loading your profile or tournaments.',
+          description: error?.message || 'An error occurred while loading your account.',
         });
       }
     };
@@ -121,7 +128,7 @@ export default function LoginPage() {
           return;
         }
 
-        if (user && user.email !== ADMIN_EMAIL) {
+        if (user && user.email?.toLowerCase() !== ADMIN_EMAIL) {
           await signOut(auth);
         }
 
@@ -168,6 +175,7 @@ export default function LoginPage() {
 
         if (authenticated && !hasRedirectedRef.current) {
           hasRedirectedRef.current = true;
+          localStorage.removeItem(PARTICIPANT_LOGGED_OUT_KEY);
           localStorage.setItem('userRole', 'admin');
           window.dispatchEvent(new Event('local-storage'));
           toast({
@@ -176,26 +184,43 @@ export default function LoginPage() {
           });
           router.push('/admin');
         }
-      } else {
-        try {
-          localStorage.setItem('userRole', 'participant');
-          await signInAnonymously(auth);
+        return;
+      }
+
+      // Passwordless participant login: reuse existing anonymous UID so saved teams stay intact
+      try {
+        localStorage.removeItem(PARTICIPANT_LOGGED_OUT_KEY);
+        localStorage.setItem('userRole', 'participant');
+
+        if (user && user.isAnonymous) {
           window.dispatchEvent(new Event('local-storage'));
-        } catch (error: any) {
-          localStorage.removeItem('userRole');
-          console.error('Anonymous login error:', error);
-          toast({
-            variant: 'destructive',
-            title: 'Anonymous Login Failed',
-            description: error.message,
-          });
+          if (!hasRedirectedRef.current) {
+            hasRedirectedRef.current = true;
+            await navigateParticipant(user.uid);
+          }
+          return;
         }
+
+        if (user && user.email?.toLowerCase() === ADMIN_EMAIL) {
+          await signOut(auth);
+        }
+
+        await signInAnonymously(auth);
+        window.dispatchEvent(new Event('local-storage'));
+      } catch (error: any) {
+        hasRedirectedRef.current = false;
+        localStorage.removeItem('userRole');
+        console.error('Participant login error:', error);
+        toast({
+          variant: 'destructive',
+          title: 'Login Failed',
+          description: error.message,
+        });
       }
     } finally {
       setIsSubmitting(false);
     }
   };
-
 
   return (
     <div className="flex-1 flex items-center justify-center bg-background p-4">
@@ -210,7 +235,10 @@ export default function LoginPage() {
               <Label>Select Role</Label>
               <RadioGroup
                 value={role}
-                onValueChange={(value: 'participant' | 'admin') => setRole(value)}
+                onValueChange={(value: 'participant' | 'admin') => {
+                  setRole(value);
+                  setPassword('');
+                }}
                 className="flex space-x-4"
               >
                 <div className="flex items-center space-x-2">
@@ -223,26 +251,32 @@ export default function LoginPage() {
                 </div>
               </RadioGroup>
             </div>
-            
+
             {role === 'admin' && (
-                <div className="space-y-2">
-                    <Label htmlFor="password">Password</Label>
-                    <Input
-                        id="password"
-                        type="password"
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder="Enter admin password"
-                        autoComplete="current-password"
-                    />
-                    <p className="text-xs text-muted-foreground">
-                        The password must be at least 6 characters long.
-                    </p>
-                </div>
+              <div className="space-y-2">
+                <Label htmlFor="password">Password</Label>
+                <Input
+                  id="password"
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter admin password"
+                  autoComplete="current-password"
+                  required
+                />
+                <p className="text-xs text-muted-foreground">
+                  The password must be at least 6 characters long.
+                </p>
+              </div>
             )}
 
             <Button type="submit" className="w-full" disabled={isSubmitting || isUserLoading}>
-              <LogIn className="mr-2" /> {isSubmitting ? 'Loading...' : (role === 'admin' ? 'Login' : 'Enter as Participant')}
+              <LogIn className="mr-2 h-4 w-4" />
+              {isSubmitting
+                ? 'Loading...'
+                : role === 'admin'
+                  ? 'Login as Admin'
+                  : 'Enter as Participant'}
             </Button>
           </form>
         </CardContent>

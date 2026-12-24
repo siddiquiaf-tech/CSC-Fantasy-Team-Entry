@@ -15,7 +15,12 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Info, XCircle, Users, CheckCircle, Save, Globe, ArrowRight } from 'lucide-react';
 import { CricketIcon } from '@/components/icons/CricketIcon';
 import { Checkbox } from '@/components/ui/checkbox';
-import { updateSubmission, getSubmissionById, addSubmission } from '@/lib/submissions';
+import {
+  updateSubmission,
+  getSubmissionById,
+  addSubmission,
+  getUserSubmissionForTournament,
+} from '@/lib/submissions';
 import { useFirebase } from '@/firebase';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { cn } from '@/lib/utils';
@@ -159,7 +164,7 @@ function SelectTeamContent() {
   }, [idResolved, tournamentId, isUserLoading, userUid, firestore, retryCount]);
 
   useEffect(() => {
-    const isAdmin = user?.email === ADMIN_EMAIL;
+    const isAdmin = user?.email?.toLowerCase() === ADMIN_EMAIL;
     const role = user ? (isAdmin ? 'admin' : 'participant') : null;
     setUserRole(role);
 
@@ -167,7 +172,9 @@ function SelectTeamContent() {
       return;
     }
 
-    if (!user) {
+    const isLoggedOutGuest =
+      Boolean(user?.isAnonymous) && localStorage.getItem('participantLoggedOut') === 'true';
+    if (!user || isLoggedOutGuest) {
       router.push('/login');
       return;
     }
@@ -192,25 +199,31 @@ function SelectTeamContent() {
 
         if (submissionIdStr) {
           sub = await getSubmissionById(firestore, targetUserId, submissionIdStr);
+          if (sub && sub.tournamentId !== tournamentId) {
+            sub = undefined;
+          }
+        }
+
+        // Fallback: look up the participant's saved submission for this tournament directly from Firestore
+        if (!sub && role !== 'admin') {
+          sub = await getUserSubmissionForTournament(firestore, targetUserId, tournamentId);
         }
 
         if (sub) {
-          if (sub.tournamentId === tournamentId) {
-            setSubmission(sub);
-            setSelectedPlayers(sub.selectedPlayers || []);
-            setParticipantName(sub.participantName || '');
-            setMobile(sub.mobile || '');
-            setCity(sub.city || '');
-            setTeamName(sub.teamName || '');
-            setWinningTeam(sub.winningTeam || '');
-            if (sub.participantName && sub.mobile && sub.city && sub.teamName && sub.winningTeam) {
-              setDetailsConfirmed(true);
-            }
-          } else {
-            localStorage.removeItem('currentSubmissionId');
+          localStorage.setItem('currentSubmissionId', sub.id);
+          setSubmission(sub);
+          setSelectedPlayers(sub.selectedPlayers || []);
+          setParticipantName(sub.participantName || '');
+          setMobile(sub.mobile || '');
+          setCity(sub.city || '');
+          setTeamName(sub.teamName || '');
+          setWinningTeam(sub.winningTeam || '');
+          if (sub.participantName && sub.mobile && sub.city && sub.teamName && sub.winningTeam) {
+            setDetailsConfirmed(true);
           }
         } else {
           localStorage.removeItem('currentSubmissionId');
+          setSubmission(undefined);
         }
       } catch (error) {
         console.error('Error loading submission:', error);
@@ -414,7 +427,7 @@ function SelectTeamContent() {
     }
     if (!firestore || !tournament) return;
 
-    const submissionIdStr = localStorage.getItem('currentSubmissionId');
+    const existingSubmissionId = submission?.id || localStorage.getItem('currentSubmissionId');
     const adminEditingUserId = localStorage.getItem('impersonatingUserId');
     const targetUserId = userRole === 'admin' && adminEditingUserId ? adminEditingUserId : user?.uid;
 
@@ -435,8 +448,9 @@ function SelectTeamContent() {
     };
 
     try {
-      if (submissionIdStr) {
-        await updateSubmission(firestore, targetUserId, submissionIdStr, submissionData);
+      if (existingSubmissionId) {
+        await updateSubmission(firestore, targetUserId, existingSubmissionId, submissionData);
+        localStorage.setItem('currentSubmissionId', existingSubmissionId);
         toast({ title: 'Team Updated!', description: `The team "${teamName}" has been successfully updated.` });
       } else {
         const newSubmission = await addSubmission(firestore, targetUserId, submissionData);
@@ -462,7 +476,7 @@ function SelectTeamContent() {
     }
   };
 
-  const isLoading = !idResolved || isTournamentLoading || isUserLoading;
+  const isLoading = !idResolved || isTournamentLoading || isUserLoading || (Boolean(user && tournamentId) && !submissionLoaded);
 
   if (isLoading) {
     return (

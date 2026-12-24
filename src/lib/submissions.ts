@@ -4,6 +4,9 @@ import {
   collection,
   doc,
   getDoc,
+  getDocs,
+  query,
+  where,
   writeBatch,
 } from 'firebase/firestore';
 import type { ParticipantSubmission } from './types';
@@ -22,11 +25,55 @@ export async function getSubmissionById(db: any, userId: string, id: string): Pr
         const submissionRef = getSubmissionRef(db, userId, id);
         const docSnap = await getDoc(submissionRef);
         if(docSnap.exists()) {
-            return docSnap.data() as ParticipantSubmission;
+            return { ...(docSnap.data() as ParticipantSubmission), id: docSnap.id };
         }
         return undefined;
     } catch (error) {
         console.error(`Error fetching submission ${id} for user ${userId}:`, error);
+        throw error;
+    }
+}
+
+export async function getUserSubmissions(db: any, userId: string): Promise<ParticipantSubmission[]> {
+    if (!userId) return [];
+    try {
+        const snapshot = await getDocs(getSubmissionsRef(db, userId));
+        return snapshot.docs.map((docSnap) => ({
+            ...(docSnap.data() as ParticipantSubmission),
+            id: docSnap.id,
+        }));
+    } catch (error) {
+        console.error(`Error fetching submissions for user ${userId}:`, error);
+        throw error;
+    }
+}
+
+export async function getUserSubmissionForTournament(
+    db: any,
+    userId: string,
+    tournamentId: string
+): Promise<ParticipantSubmission | undefined> {
+    if (!userId || !tournamentId) return undefined;
+    try {
+        const q = query(
+            getSubmissionsRef(db, userId),
+            where('tournamentId', '==', tournamentId)
+        );
+        const snapshot = await getDocs(q);
+        if (snapshot.empty) return undefined;
+
+        const matches = snapshot.docs.map((docSnap) => ({
+            ...(docSnap.data() as ParticipantSubmission),
+            id: docSnap.id,
+        }));
+        matches.sort(
+            (a, b) =>
+                new Date(b.submissionDate || 0).getTime() -
+                new Date(a.submissionDate || 0).getTime()
+        );
+        return matches[0];
+    } catch (error) {
+        console.error(`Error fetching submission for user ${userId} and tournament ${tournamentId}:`, error);
         throw error;
     }
 }
