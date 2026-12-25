@@ -23,7 +23,7 @@ const allNavLinks = [
 export default function AuthNav() {
   const pathname = usePathname();
   const router = useRouter();
-  const { auth, user, isUserLoading } = useFirebase();
+  const { adminAuth, participantAuth, user, isUserLoading } = useFirebase();
   const [sheetOpen, setSheetOpen] = useState(false);
   const [participantLoggedOut, setParticipantLoggedOut] = useState(false);
 
@@ -55,19 +55,21 @@ export default function AuthNav() {
       : pathname || '/';
 
   const handleLogout = async () => {
-    const isAnonymousParticipant = Boolean(user?.isAnonymous);
+    const isAdminSession = user?.email?.toLowerCase() === ADMIN_EMAIL;
     try {
-      if (!isAnonymousParticipant && auth) {
-        await signOut(auth);
+      if (isAdminSession) {
+        if (adminAuth?.currentUser?.email?.toLowerCase() === ADMIN_EMAIL) {
+          await signOut(adminAuth);
+        }
+        if (participantAuth?.currentUser?.email?.toLowerCase() === ADMIN_EMAIL) {
+          await signOut(participantAuth);
+        }
       }
     } catch (error) {
       console.error('Error signing out:', error);
     } finally {
-      if (isAnonymousParticipant) {
-        localStorage.setItem(PARTICIPANT_LOGGED_OUT_KEY, 'true');
-      } else {
-        localStorage.removeItem(PARTICIPANT_LOGGED_OUT_KEY);
-      }
+      // Keep the participant's anonymous session intact until they re-enter
+      localStorage.setItem(PARTICIPANT_LOGGED_OUT_KEY, 'true');
       localStorage.removeItem('userRole');
       localStorage.removeItem('currentSubmissionId');
       localStorage.removeItem('selectedTournamentId');

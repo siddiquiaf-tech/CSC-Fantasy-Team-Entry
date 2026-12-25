@@ -6,11 +6,16 @@ import { Firestore } from 'firebase/firestore';
 import { Auth, User, onAuthStateChanged } from 'firebase/auth';
 import { FirebaseErrorListener } from '@/components/FirebaseErrorListener'
 
+const ADMIN_EMAIL = 'admin@cricket.com';
+
 interface FirebaseProviderProps {
   children: ReactNode;
   firebaseApp: FirebaseApp;
   firestore: Firestore;
   auth: Auth;
+  adminFirebaseApp: FirebaseApp;
+  adminFirestore: Firestore;
+  adminAuth: Auth;
 }
 
 // Internal state for user authentication
@@ -22,14 +27,19 @@ interface UserAuthState {
 
 // Combined state for the Firebase context
 export interface FirebaseContextState {
-  areServicesAvailable: boolean; // True if core services (app, firestore, auth instance) are provided
+  areServicesAvailable: boolean;
   firebaseApp: FirebaseApp | null;
   firestore: Firestore | null;
-  auth: Auth | null; // The Auth service instance
-  // User authentication state
+  auth: Auth | null;
   user: User | null;
-  isUserLoading: boolean; // True during initial auth check
-  userError: Error | null; // Error from auth listener
+  isUserLoading: boolean;
+  userError: Error | null;
+  participantAuth: Auth | null;
+  participantFirestore: Firestore | null;
+  participantUser: User | null;
+  adminAuth: Auth | null;
+  adminFirestore: Firestore | null;
+  adminUser: User | null;
 }
 
 // Return type for useFirebase()
@@ -40,10 +50,16 @@ export interface FirebaseServicesAndUser {
   user: User | null;
   isUserLoading: boolean;
   userError: Error | null;
+  participantAuth: Auth;
+  participantFirestore: Firestore;
+  participantUser: User | null;
+  adminAuth: Auth;
+  adminFirestore: Firestore;
+  adminUser: User | null;
 }
 
 // Return type for useUser() - specific to user auth state
-export interface UserHookResult { // Renamed from UserAuthHookResult for consistency if desired, or keep as UserAuthHookResult
+export interface UserHookResult {
   user: User | null;
   isUserLoading: boolean;
   userError: Error | null;
@@ -53,57 +69,115 @@ export interface UserHookResult { // Renamed from UserAuthHookResult for consist
 export const FirebaseContext = createContext<FirebaseContextState | undefined>(undefined);
 
 /**
- * FirebaseProvider manages and provides Firebase services and user authentication state.
+ * FirebaseProvider manages separate Firebase Auth sessions for participants (default app)
+ * and admin (named 'admin' app) so Admin login/logout never destroys a participant's anonymous UID.
  */
 export const FirebaseProvider: React.FC<FirebaseProviderProps> = ({
   children,
   firebaseApp,
   firestore,
   auth,
+  adminFirebaseApp,
+  adminFirestore,
+  adminAuth,
 }) => {
-  const [userAuthState, setUserAuthState] = useState<UserAuthState>({
+  const [participantState, setParticipantState] = useState<UserAuthState>({
     user: null,
-    isUserLoading: true, // Start loading until first auth event
+    isUserLoading: true,
     userError: null,
   });
 
-  // Effect to subscribe to Firebase auth state changes
+  const [adminState, setAdminState] = useState<UserAuthState>({
+    user: null,
+    isUserLoading: true,
+    userError: null,
+  });
+
   useEffect(() => {
-    if (!auth) { // If no Auth service instance, cannot determine user state
-      const authError = new Error("Auth service not provided.");
-      console.error("FirebaseProvider:", authError);
-      setUserAuthState({ user: null, isUserLoading: false, userError: authError });
+    if (!auth) {
+      const authError = new Error('Participant Auth service not provided.');
+      console.error('FirebaseProvider:', authError);
+      setParticipantState({ user: null, isUserLoading: false, userError: authError });
       return;
     }
 
-    setUserAuthState({ user: null, isUserLoading: true, userError: null }); // Reset on auth instance change
+    setParticipantState({ user: null, isUserLoading: true, userError: null });
 
     const unsubscribe = onAuthStateChanged(
       auth,
-      (firebaseUser) => { // Auth state determined
-        setUserAuthState({ user: firebaseUser, isUserLoading: false, userError: null });
+      (firebaseUser) => {
+        setParticipantState({ user: firebaseUser, isUserLoading: false, userError: null });
       },
-      (error) => { // Auth listener error
-        console.error("FirebaseProvider: onAuthStateChanged error:", error);
-        setUserAuthState({ user: null, isUserLoading: false, userError: error });
+      (error) => {
+        console.error('FirebaseProvider: participant onAuthStateChanged error:', error);
+        setParticipantState({ user: null, isUserLoading: false, userError: error });
       }
     );
-    return () => unsubscribe(); // Cleanup
-  }, [auth]); // Depends on the auth instance
+    return () => unsubscribe();
+  }, [auth]);
 
-  // Memoize the context value
+  useEffect(() => {
+    if (!adminAuth) {
+      setAdminState({ user: null, isUserLoading: false, userError: null });
+      return;
+    }
+
+    setAdminState({ user: null, isUserLoading: true, userError: null });
+
+    const unsubscribe = onAuthStateChanged(
+      adminAuth,
+      (firebaseUser) => {
+        setAdminState({ user: firebaseUser, isUserLoading: false, userError: null });
+      },
+      (error) => {
+        console.error('FirebaseProvider: admin onAuthStateChanged error:', error);
+        setAdminState({ user: null, isUserLoading: false, userError: error });
+      }
+    );
+    return () => unsubscribe();
+  }, [adminAuth]);
+
   const contextValue = useMemo((): FirebaseContextState => {
-    const servicesAvailable = !!(firebaseApp && firestore && auth);
+    const servicesAvailable = !!(
+      firebaseApp &&
+      firestore &&
+      auth &&
+      adminFirebaseApp &&
+      adminFirestore &&
+      adminAuth
+    );
+
+    const isAdminActive =
+      !adminState.isUserLoading &&
+      adminState.user?.email?.toLowerCase() === ADMIN_EMAIL;
+
+    const isLoading = participantState.isUserLoading || adminState.isUserLoading;
+
     return {
       areServicesAvailable: servicesAvailable,
-      firebaseApp: servicesAvailable ? firebaseApp : null,
-      firestore: servicesAvailable ? firestore : null,
-      auth: servicesAvailable ? auth : null,
-      user: userAuthState.user,
-      isUserLoading: userAuthState.isUserLoading,
-      userError: userAuthState.userError,
+      firebaseApp: servicesAvailable ? (isAdminActive ? adminFirebaseApp : firebaseApp) : null,
+      firestore: servicesAvailable ? (isAdminActive ? adminFirestore : firestore) : null,
+      auth: servicesAvailable ? (isAdminActive ? adminAuth : auth) : null,
+      user: isAdminActive ? adminState.user : participantState.user,
+      isUserLoading: isLoading,
+      userError: isAdminActive ? adminState.userError : participantState.userError,
+      participantAuth: servicesAvailable ? auth : null,
+      participantFirestore: servicesAvailable ? firestore : null,
+      participantUser: participantState.user,
+      adminAuth: servicesAvailable ? adminAuth : null,
+      adminFirestore: servicesAvailable ? adminFirestore : null,
+      adminUser: adminState.user,
     };
-  }, [firebaseApp, firestore, auth, userAuthState]);
+  }, [
+    firebaseApp,
+    firestore,
+    auth,
+    adminFirebaseApp,
+    adminFirestore,
+    adminAuth,
+    participantState,
+    adminState,
+  ]);
 
   return (
     <FirebaseContext.Provider value={contextValue}>
@@ -124,7 +198,16 @@ export const useFirebase = (): FirebaseServicesAndUser => {
     throw new Error('useFirebase must be used within a FirebaseProvider.');
   }
 
-  if (!context.areServicesAvailable || !context.firebaseApp || !context.firestore || !context.auth) {
+  if (
+    !context.areServicesAvailable ||
+    !context.firebaseApp ||
+    !context.firestore ||
+    !context.auth ||
+    !context.participantAuth ||
+    !context.participantFirestore ||
+    !context.adminAuth ||
+    !context.adminFirestore
+  ) {
     throw new Error('Firebase core services not available. Check FirebaseProvider props.');
   }
 
@@ -135,6 +218,12 @@ export const useFirebase = (): FirebaseServicesAndUser => {
     user: context.user,
     isUserLoading: context.isUserLoading,
     userError: context.userError,
+    participantAuth: context.participantAuth,
+    participantFirestore: context.participantFirestore,
+    participantUser: context.participantUser,
+    adminAuth: context.adminAuth,
+    adminFirestore: context.adminFirestore,
+    adminUser: context.adminUser,
   };
 };
 

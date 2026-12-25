@@ -25,7 +25,14 @@ const PARTICIPANT_LOGGED_OUT_KEY = 'participantLoggedOut';
 export default function LoginPage() {
   const router = useRouter();
   const { toast } = useToast();
-  const { firestore, auth, user, isUserLoading } = useFirebase();
+  const {
+    participantAuth,
+    participantFirestore,
+    participantUser,
+    adminAuth,
+    adminUser,
+    isUserLoading,
+  } = useFirebase();
 
   const [role, setRole] = useState<'participant' | 'admin'>('participant');
   const [password, setPassword] = useState('');
@@ -33,10 +40,10 @@ export default function LoginPage() {
   const hasRedirectedRef = useRef(false);
 
   const navigateParticipant = async (uid: string) => {
-    if (!firestore) return;
-    const userProfile = await getUserProfile(firestore, uid);
+    if (!participantFirestore) return;
+    const userProfile = await getUserProfile(participantFirestore, uid);
     if (!userProfile) {
-      await createUserProfile(firestore, {
+      await createUserProfile(participantFirestore, {
         id: uid,
         mobileNumber: '',
         city: '',
@@ -44,7 +51,7 @@ export default function LoginPage() {
       });
     }
 
-    const existingSubmissions = await getUserSubmissions(firestore, uid);
+    const existingSubmissions = await getUserSubmissions(participantFirestore, uid);
     localStorage.removeItem('currentSubmissionId');
 
     if (existingSubmissions.length > 0) {
@@ -63,13 +70,13 @@ export default function LoginPage() {
   };
 
   useEffect(() => {
-    if (isUserLoading || !user || !firestore || hasRedirectedRef.current) {
+    if (isUserLoading || hasRedirectedRef.current) {
       return;
     }
 
     const handleRedirect = async () => {
       try {
-        if (user.email?.toLowerCase() === ADMIN_EMAIL) {
+        if (adminUser?.email?.toLowerCase() === ADMIN_EMAIL) {
           hasRedirectedRef.current = true;
           localStorage.removeItem(PARTICIPANT_LOGGED_OUT_KEY);
           localStorage.setItem('userRole', 'admin');
@@ -82,8 +89,12 @@ export default function LoginPage() {
           return;
         }
 
+        if (!participantUser) {
+          return;
+        }
+
         const isLoggedOut = localStorage.getItem(PARTICIPANT_LOGGED_OUT_KEY) === 'true';
-        if (user.isAnonymous && isLoggedOut) {
+        if (participantUser.isAnonymous && isLoggedOut) {
           return;
         }
 
@@ -96,7 +107,7 @@ export default function LoginPage() {
 
         if (userRole === 'participant') {
           hasRedirectedRef.current = true;
-          await navigateParticipant(user.uid);
+          await navigateParticipant(participantUser.uid);
         }
       } catch (error: any) {
         hasRedirectedRef.current = false;
@@ -110,11 +121,10 @@ export default function LoginPage() {
     };
 
     handleRedirect();
-  }, [user, isUserLoading, router, toast, firestore]);
+  }, [participantUser, adminUser, isUserLoading, router, toast, participantFirestore]);
 
   const handleLogin = async (e?: FormEvent) => {
     if (e) e.preventDefault();
-    if (!auth) return;
     setIsSubmitting(true);
 
     try {
@@ -128,19 +138,16 @@ export default function LoginPage() {
           return;
         }
 
-        if (user && user.email?.toLowerCase() !== ADMIN_EMAIL) {
-          await signOut(auth);
-        }
-
         let authenticated = false;
         try {
-          await signInWithEmailAndPassword(auth, ADMIN_EMAIL, password);
+          // Sign in strictly on adminAuth so the participant's anonymous UID is never destroyed
+          await signInWithEmailAndPassword(adminAuth, ADMIN_EMAIL, password);
           authenticated = true;
         } catch (error: any) {
           console.error('Admin sign-in error:', error);
           if (error.code === 'auth/user-not-found' || error.code === 'auth/invalid-credential') {
             try {
-              await createUserWithEmailAndPassword(auth, ADMIN_EMAIL, password);
+              await createUserWithEmailAndPassword(adminAuth, ADMIN_EMAIL, password);
               authenticated = true;
             } catch (createError: any) {
               console.error('Admin creation error:', createError);
@@ -187,25 +194,29 @@ export default function LoginPage() {
         return;
       }
 
-      // Passwordless participant login: reuse existing anonymous UID so saved teams stay intact
+      // Passwordless participant login: keep adminAuth separate and reuse existing anonymous UID
       try {
+        if (adminUser) {
+          await signOut(adminAuth);
+        }
+
         localStorage.removeItem(PARTICIPANT_LOGGED_OUT_KEY);
         localStorage.setItem('userRole', 'participant');
 
-        if (user && user.isAnonymous) {
+        if (participantUser && participantUser.isAnonymous) {
           window.dispatchEvent(new Event('local-storage'));
           if (!hasRedirectedRef.current) {
             hasRedirectedRef.current = true;
-            await navigateParticipant(user.uid);
+            await navigateParticipant(participantUser.uid);
           }
           return;
         }
 
-        if (user && user.email?.toLowerCase() === ADMIN_EMAIL) {
-          await signOut(auth);
+        if (participantUser && participantUser.email?.toLowerCase() === ADMIN_EMAIL) {
+          await signOut(participantAuth);
         }
 
-        await signInAnonymously(auth);
+        await signInAnonymously(participantAuth);
         window.dispatchEvent(new Event('local-storage'));
       } catch (error: any) {
         hasRedirectedRef.current = false;

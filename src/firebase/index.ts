@@ -5,28 +5,44 @@ import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import { getFirestore } from 'firebase/firestore';
 
-export function initializeFirebase() {
-  if (!getApps().length) {
-    let firebaseApp;
-    try {
-      firebaseApp = initializeApp(firebaseConfig);
-    } catch (error) {
-      console.error('Firebase initialization with firebase-applet-config.json failed:', error);
-      throw error;
-    }
+const ADMIN_APP_NAME = 'admin';
 
-    return getSdks(firebaseApp);
+function getOrInitApp(name?: string): FirebaseApp {
+  const existing = getApps().find((app) =>
+    name ? app.name === name : app.name === '[DEFAULT]'
+  );
+  if (existing) return existing;
+
+  try {
+    return name ? initializeApp(firebaseConfig, name) : initializeApp(firebaseConfig);
+  } catch (error) {
+    console.error(`Firebase initialization (${name || 'default'}) failed:`, error);
+    throw error;
   }
+}
 
-  // If already initialized, return the SDKs with the already initialized App
-  return getSdks(getApp());
+export function initializeFirebase() {
+  const participantApp = getOrInitApp();
+  const adminApp = getOrInitApp(ADMIN_APP_NAME);
+
+  const participantSdks = getSdks(participantApp);
+  const adminSdks = getSdks(adminApp);
+
+  return {
+    firebaseApp: participantSdks.firebaseApp,
+    auth: participantSdks.auth,
+    firestore: participantSdks.firestore,
+    adminFirebaseApp: adminSdks.firebaseApp,
+    adminAuth: adminSdks.auth,
+    adminFirestore: adminSdks.firestore,
+  };
 }
 
 export function getSdks(firebaseApp: FirebaseApp) {
   return {
     firebaseApp,
     auth: getAuth(firebaseApp),
-    firestore: getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId)
+    firestore: getFirestore(firebaseApp, firebaseConfig.firestoreDatabaseId),
   };
 }
 
